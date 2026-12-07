@@ -177,4 +177,4 @@ Part C has to trust the KDC and the symmetric keys it shares with every user and
 
 Tool used: Claude
 
-- **Parts:** Claude helped build some of the more complex tests in `tests/` (for example the Part C tests for the service and the replay cache) and helped write the README in the most linguistically correct way (grammar, wording and structure).
+- **Parts:** Claude helped build some of the more complex tests in `tests/` and helped write the README building some tables in `Markdown` and writing some not relevant things as points 1 and 2.
