@@ -97,7 +97,8 @@ Why it works: signing is `s = m^d mod n`, and exponentiation is multiplicative, 
 
 The product of two valid signatures is a valid signature on the product of the messages. The attacker only needs `n` and two signatures already seen. The private exponent `d` is never used.
 
-Solution: Sign the hash and not the message: `s = H(m)^d mod n`. If the attaker gets `h1,h2` and  `s1,s2` he would create `s3 = s1 * s2` and `h3 = h1 * h2` but he couldn't find an `m3` that matches the property `h3 = h(m3) mod n`.
+Solution: Sign the hash and not the message: `s = H(m)^d mod n`. 
+If the attaker gets `h1,h2` and  `s1,s2` he would create `s3 = s1 * s2` and `h3 = h1 * h2` but he couldn't find an `m3` that matches the property `h3 = h(m3) mod n`.
 
 Security relies on a secure hash function and on a sufficiently large modulus `n`.
 
@@ -137,46 +138,42 @@ alice rechaza: firma de bob no valida por posibl eintermediario
 
 Without the signature, Mallory swaps each public value for her own, so Alice and Bob each share a key with Mallory, not with each other. She reads Alice's message, re-encrypts it for Bob, and Bob notices nothing.
 
-With the signature, Bob sends `sign(priv_bob, H(B))`. Mallory can only forward it next to her own value `M1`, but it signs `H(B)`, not `H(M1)`, so Alice rejects it. Forging a valid one needs Bob's private key.
-
-"Alice knows Bob's public key in advance" means she got it through a channel Mallory cannot tamper with (preinstalled, a CA certificate, a fingerprint checked in person). Part C replaces it with symmetric keys shared in advance with the KDC: a ticket that opens with the service's key can only come from the KDC.
+With the signature, Bob sends `(B, sig)` with `sig = priv_bob(H(B))`. "Encrypts the hashed (B) with the private key"
+Mallory can replace `B` with her own value `M1`, but she can only forward Bob's original signature, which was computed over `H(B)`. Alice checks `M1` against bob's `sig`, the check fails, and she rejects the value.
+Forging a valid one needs Bob's private key.
 
 ### 3.6 C1 — The Client
 
-Alice logging in with the right password works: `as_exchange` returns a TGT and a session key, and `tgs_exchange` then returns a service ticket and its session key. With a wrong password the exchange fails.
+**Alice logging in with the right password works:**
+`AS-REQ` Alice requests + `AS-REP` the KDC returns a TGT and an encrypted session key.`TGS_REQ` Alice service request + `TGS_REP` a service `ticket` and its `session key`. With a wrong password the exchange fails.
 
-The wrong password is detected by the KDC, inside `as_req`. The client encrypts the timestamp with the key derived from the password it typed, and the KDC tries to decrypt it with Alice's real key. AES-GCM authenticates the data, so decryption raises `InvalidTag`. The client cannot detect it alone, and the password never travels over the network, only proof that it is known.
+The wrong password is detected by the KDC, inside `AS-REQ`. The client encrypts the timestamp with the key = password it typed, and the KDC tries to decrypt it with Alice's real key. AES authenticates the data, so decryption raises `InvalidTag` and silently fails to the user "no info about the error.
+
+So in the case of invalid password, the system doesn't even return the `TGT` and encrypted `session key`.
 
 ### 3.7 C2 — The Service
 
-The service derives its own key from its password (`string2key` + `salt_for`), its keytab, and validates everything offline: it decrypts the ticket with that key, takes the session key from it, decrypts the authenticator, checks that the names match and that the timestamp is within `SKEW`, and returns the client's name and an AP-REP echoing the timestamp. Every row of the C2 table gives the expected result (see `python3 tests/test_c2.py`).
+**Why the service never contacts the KDC:** the ticket is already the proof. It is encrypted with the service's key, which only the service and the KDC know, so a valid ticket that the service did not create must come from the KDC. It also contains the client's name and the session key.
 
-The service never contacts the KDC because the ticket is already the proof: only the KDC knows the service's key, so a ticket that decrypts with it was issued by the KDC, and it carries the client's name and the session key. If the service asked the KDC on every login, the KDC would become a bottleneck and a single point of failure (if it went down, nobody could log in), every login would need an extra network round trip, and the service would need its own authenticated channel to the KDC.
+**Cost of contacting it:** every login would need an extra network round trip, the KDC would become a bottleneck, and if it went down, no one could access the service.
 
 ### 3.8 C3 — The Replay Cache
 
-Replay without cache: the attacker captures one (ticket, authenticator) pair and sends it again. The service accepts both sends as alice.
+**Cache size:** after 1200 logins (one per second), the cache holds only 301 entries, because expired ones are deleted.
 
-With the cache, the same pair sent twice gives: first accepted, second rejected (`replay: autenticador ya usado`). A fresh authenticator on the same ticket is accepted, because it has a different timestamp. Entries older than `SKEW` are removed (the cleanup test shows 1 entry before and 1 after, the old one replaced by the new one).
+**Retention time:** an entry must be kept until `now > t + SKEW`, where `t` is the authenticator's timestamp. After that, the service would reject it anyway. This can be up to 600 s if the client's clock is 300 s ahead.
 
-| | |
-| --- | ---: |
-| Authentications simulated (1 per second, 20 minutes) | 1200 |
-| Entries in the cache at the end | 301 |
-
-The cache does not grow with the 1200 logins: it stabilises at about `SKEW + 1` entries, because older ones are deleted.
-
-How long an entry must be kept: until the service would reject that authenticator anyway, that is, until `now > t + SKEW`. It is not simply `SKEW` seconds after acceptance, because the window is ±`SKEW` around `now`. An authenticator dated 300 s in the future is accepted today and stays acceptable for up to 600 s. Deleting it after `SKEW` seconds from acceptance would let an attacker replay it inside the window. For authenticators dated "now", this gives about 300 s of retention (the 301 entries above).
-
-Two copies behind a load balancer, each with its own cache: each copy only knows the authenticators it has seen. The attacker replays a captured pair, and if the balancer sends it to the other copy, that copy has no record of it and accepts it. Replay protection fails. The fix is a cache shared between the copies (a common database), or routing each client always to the same copy, which breaks if one copy goes down.
+**Load balancer:** if two copies have separate caches, an authenticator used on one can be replayed on the other, which will accept it. The fix is a cache shared by both copies.
 
 ## 4. Question
 
-Part B has to trust a public key: Alice must know Bob's key in advance, obtained through a channel an attacker cannot tamper with (preinstalled, a CA certificate, a fingerprint checked in person). If an attacker replaces that key, or steals Bob's private key, they can impersonate Bob to everyone who relies on it, and the signature gives no protection at all. Part C has to trust the KDC and the symmetric keys it shares with every user and service: Alice's key comes from her password and the service's key sits in its keytab. Nobody needs to know anyone else in advance, only the KDC, and no public key is involved. The price is that the KDC is the single point to protect: if an attacker compromises it or its key database, they can issue tickets for any user to any service and impersonate everyone in the realm. In short, B trusts one key per peer and loses that peer when it is compromised; C trusts one central authority and loses the whole realm.
+Part B has to trust a public key: Alice must know Bob's key in advance. If an attacker replaces that key, or steals Bob's private key, he would be Bob for Alice, and the signature gives no protection at all.
+
+Part C has to trust the KDC and the symmetric keys it shares with every user and service. Nobody needs to know anyone else in advance, only the KDC, and no public key is involved. The price is that the KDC is the single point to protect: if an attacker compromises it or its key database, they can issue tickets for any user to any service.
 
 ---
 
-## 6. LLM Usage
+## 5. LLM Usage
 
 Tool used: Claude
 
