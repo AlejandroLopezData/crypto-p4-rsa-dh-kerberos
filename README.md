@@ -25,7 +25,7 @@ This project implements textbook RSA from scratch (Miller–Rabin, key generatio
 
 ## 2. How to run the tests
 
-Requirements: Python 3.11+. Part C also needs `pip install cryptography` and `p4_kdc.py` in the same folder (not included in the zip).
+Requirements: Python 3.11+. Part C also needs `pip install cryptography`.
 
 From the folder:
 
@@ -70,43 +70,46 @@ Average time of `generate_keypair` (5 runs each):
 | 1024 | 5 | 0.20 |
 | 2048 | 5 | 2.03 |
 
-Individual times: 1024 bits: 0.21, 0.22, 0.14, 0.21, 0.24 s. 2048 bits: 0.92, 0.99, 0.96, 2.19, 5.07 s. The variation is large because the prime search is random: the number of candidates tested before finding a prime changes from run to run.
+1024 bits: 0.21 - 0.24 s. 2048 bits: 0.92 - 5.07 s. The variation is large because the prime search is random: the number of candidates tested before finding a prime changes from run to run.
 
-Why 1024 bits is no longer enough: its security level is only about 80 bits, within reach of well-funded attackers, and current standard requires at least 2048 bits.
+Why 1024 bits is no longer enough: its security level is only 80 bits, within reach of attackers, and current standard requires at least 2048 bits to be secure.
 
 ### 3.2 A2 — Encrypt and Decrypt
 
-Textbook RSA is deterministic: the same message under the same public key always gives the same ciphertext, because `c = m^e mod n` has no randomness in it.
+Textbook RSA is deterministic: the same message under the same public key always gives the same ciphertext, because of it's formula `c = m^e mod n`.
 
-This matters when the message is "yes" or "no". There are only two possible plaintexts, so an attacker who sees a ciphertext does not need to break RSA. They take the public key, encrypt "yes" and "no" themselves, and compare the results with the ciphertext they intercepted. The match reveals the message. The same attack works for any small set of likely messages (a vote, a PIN, a name from a short list). It also leaks whether two ciphertexts carry the same message, because equal ciphertexts mean equal plaintexts.
+This matters when the message is predictable. There are only a few possible plaintexts, so an attacker who sees a ciphertext does not need to break RSA. They take the public key, encrypt that "possible" list themselves, and compare the results with the ciphertext they intercepted. 
+It also leaks whether two ciphertexts carry the same message, because equal ciphertexts mean equal plaintexts.
 
-The fix is randomised padding , which mixes fresh random bytes into the message before encrypting, so the same plaintext gives a different ciphertext each time.
+The fix to this problem is randomised padding , which mixes random bytes into the message before encrypting, so the same plaintext gives a different ciphertext each time.
 
 ### 3.3 A3 — Textbook RSA Is Malleable
 
-Forgery with the toy key (n = 3233, e = 17, d = 2753):
+Forgery with the toy key (n = 3233, e "public" = 17, d "private" = 2753):
 
 - Signature on 2: 1027
 - Signature on 3: 1857
-- Forged signature on 6: 2902 (= 1027 · 1857 mod 3233), and `verify` accepts it. It is the same value `sign` gives with the private key.
+- Forged signature on 6: **2902** = (1027 · 1857) mod 3233 == (s1 · s2) mod n, and `verify` accepts it.
 
-Why it works: signing is `s = m^d mod n`, and exponentiation is multiplicative, so
+Why it works: signing is `s = m^d mod n`, and exponentiation is multiplicative, so:
 
-`s1 · s2 = m1^d · m2^d = (m1 · m2)^d (mod n)`.
+`s1 · s2 = (m1^d mod n) · (m2^d mod n) = (m1 · m2)^d (mod n)`.
 
 The product of two valid signatures is a valid signature on the product of the messages. The attacker only needs `n` and two signatures already seen. The private exponent `d` is never used.
 
-Solution: Sign the hash, not the message: s = H(m)^d mod n. Multiplying two signatures gives (H(m1)·H(m2))^d, which isn't H(m3) for any real message m3, so it fails verification.
+Solution: Sign the hash and not the message: `s = H(m)^d mod n`. If the attaker gets `h1,h2` and  `s1,s2` he would create `s3 = s1 * s2` and `h3 = h1 * h2` but he couldn't find an `m3` that matches the property `h3 = h(m3) mod n`.
+
+Security relies on a secure hash function and on a sufficiently large modulus `n`.
 
 ### 3.4 B1 — The Exchange
 
-**Verification (p=23, g=5, private values 6 and 15):** Alice publishes 8, Bob publishes 19, and both reach the same shared secret: 2.
+**Verification (p=23, g=5, private values: 6 and 15):** Alice publishes 8, Bob publishes 19, and both reach the same shared secret: 2.
 
-**Why `dh_shared` rejects 1 and p−1:** if Mallory sends 1, the secret is always `1^x = 1`, regardless of the victim's private key. If she sends p−1, the secret can only be 1 or p−1 (depending on whether x is even or odd). Either way, Mallory can guess the secret without knowing any private key — that's why the function only accepts values between 2 and p−2.
+**Why `dh_shared` rejects 1 and p−1:** if Mallory is the "man on the middle" and sends 1, the secret is always 1:`1^x = 1`, regardless of the victim's private key. If she sends p−1, the secret would be 1 or p−1 "depending on x, even or odd". Either way, Mallory can guess the secret without knowing any private key — that's why the function should only accept values between 2 and p−2.
 
-**Time for `safe_prime(256)`:** 0.45s (varies, since prime search is randomized).
+**Time for `safe_prime(256)`:** 0.45s.
 
-**Why 256 bits isn't enough:** discrete log can be attacked with the number field, making 256 bits feasible with modest resources. Real deployments use at least 2048 bits.
+**Why 256 bits isn't enough:** discrete log can be attacked, making 256 bits feasible. Real deployments use at least 2048 bits.
 
 
 ### 3.5 B2 — Mallory in the Middle, and the Fix
